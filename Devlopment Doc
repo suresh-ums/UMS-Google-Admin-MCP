@@ -1,0 +1,33 @@
+Google Vault API : Enable on GCP
+Retention and eDiscovery for Google Workspace. To work with Vault resources, the account must have the [required Vault privileges](https://support.google.com/vault/answer/2799699) and access to the matter. To access a matter, the account must have created the matter, have the matter shared with them, or have the **View All Matters** privilege. For example, to download an export, an account needs the **Manage Exports** privilege and the matter shared with them.
+
+Drive Transfer⚠️Requires : Google Data Transfer API to be enabled
+https://console.cloud.google.com/apis/library/datatransfer.googleapis.com?project=ums-mail-485507
+
+License Archiving⚠️Requires : Enterprise License Manager API to be enabled
+https://console.cloud.google.com/apis/library/licensing.googleapis.com?project=ums-mail-485507
+
+Step 1: 
+Cloud Identity- API should be enabled for project.(https://console.developers.google.com/apis/api/cloudidentity.googleapis.com/overview?project=662050543062)
+Enable Admin Directory SDK API
+https://console.cloud.google.com/apis/api/admin.googleapis.com/overview?project=ums-mail-485507
+
+
+Domain Wide Delegation , Add CLient-ID in DWD
+https://admin.google.com/u/1/ac/domainwide-delegation
+Client ID: 662050543062-ide5f8cfql74h2vu34sjpjss1vqpp98f.apps.googleusercontent.com
+API Scope : https://www.googleapis.com/auth/admin.directory.user,https://www.googleapis.com/auth/admin.directory.group,https://www.googleapis.com/auth/admin.directory.group.member,https://www.googleapis.com/auth/admin.directory.domain.readonly,https://www.googleapis.com/auth/admin.directory.device.mobile,https://www.googleapis.com/auth/admin.datatransfer,https://www.googleapis.com/auth/apps.licensing,https://www.googleapis.com/auth/ediscovery,https://www.googleapis.com/auth/admin.directory.orgunit,https://www.googleapis.com/auth/cloud-identity.policies
+
+Add Test User's in Consent Screen ( admin user email id )
+Run authorized.js and copy code Paste code in console and save 
+Token stored to D:\Python Workspace\UMS-MCP-GeminiEnterpeises\google-admin-mcp-local\token.json
+Clade Desktop MCP: Link MCP in Claude
+C: \Users\sures\AppData\Local\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude
+
+npm run authorize
+
+tasklist /FI "IMAGENAME eq Claude.exe"
+taskkill /IM claude.exe /F
+
+Update Claude MCP File:
+C:\Users\sures\AppData\Local\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json

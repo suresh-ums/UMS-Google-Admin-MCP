@@ -1,0 +1,30 @@
+
+Cloud Identity- API should be enabled for project.(https://console.developers.google.com/apis/api/cloudidentity.googleapis.com/overview?project=662050543062)
+Enable Admin Directory SDK API should be enabled for project.
+Add Test User's in Consent Screen ( admin user email id )
+Run authorized.js and copy code Paste code in console and save 
+Token stored to D:\Python Workspace\UMS-MCP-GeminiEnterpeises\google-admin-mcp-local\token.json
+Clade Desktop MCP: Link MCP in Claude
+C: \Users\sures\AppData\Local\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude
+
+
+
+Run npm install to install dependencies.
+Run npm run authorize to verify the OAuth consent flow and create token.json.
+Create and execute a test script(scripts / test - connection.js) that tries to list users in your Google Workspace domain to verify that the credentials and scopes are fully active.
+Run the MCP server locally using node main.js.
+
+ 
+ client_id=662050543062-ide5f8cfql74h2vu34sjpjss1vqpp98f.apps.googleusercontent.com
+
+
+    Clade Desktop MCP:
+C: \Users\sures\AppData\Local\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude
+
+
+npm run authorize
+
+tasklist /FI "IMAGENAME eq Claude.exe"
+taskkill /IM claude.exe /F
+
+C:\Users\sures\AppData\Local\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json
