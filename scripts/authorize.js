@@ -16,29 +16,10 @@
 /* eslint-disable camelcase */
 // [START admin_sdk_directory_quickstart]
 import { promises as fs } from 'fs';
-import path from 'path';
 import process from 'process';
 import { authenticate } from '@google-cloud/local-auth';
 import { google } from 'googleapis';
-
-// If modifying these scopes, delete token.json.
-const SCOPES = [
-  'https://www.googleapis.com/auth/admin.directory.user',
-  'https://www.googleapis.com/auth/admin.directory.group',
-  'https://www.googleapis.com/auth/admin.directory.group.member',
-  'https://www.googleapis.com/auth/admin.directory.domain.readonly',
-  'https://www.googleapis.com/auth/admin.directory.device.mobile',
-  'https://www.googleapis.com/auth/admin.datatransfer',
-  'https://www.googleapis.com/auth/apps.licensing',
-  'https://www.googleapis.com/auth/ediscovery',
-  'https://www.googleapis.com/auth/admin.directory.orgunit',
-  'https://www.googleapis.com/auth/cloud-identity.policies'
-];
-// The file token.json stores the user's access and refresh tokens, and is
-// created automatically when the authorization flow completes for the first
-// time.
-const TOKEN_PATH = path.join(process.cwd(), 'token.json');
-const CREDENTIALS_PATH = path.join(process.cwd(), 'credentials.json');
+import { SCOPES, TOKEN_PATH, CREDENTIALS_PATH } from './config.js';
 
 /**
  * Reads previously authorized credentials from the save file.

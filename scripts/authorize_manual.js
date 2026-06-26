@@ -1,39 +1,23 @@
 import { promises as fs } from 'fs';
-import path from 'path';
 import process from 'process';
 import readline from 'readline';
 import { google } from 'googleapis';
-
-const SCOPES = [
-  'https://www.googleapis.com/auth/admin.directory.user',
-  'https://www.googleapis.com/auth/admin.directory.group',
-  'https://www.googleapis.com/auth/admin.directory.group.member',
-  'https://www.googleapis.com/auth/admin.directory.domain.readonly',
-  'https://www.googleapis.com/auth/admin.directory.device.mobile',
-  'https://www.googleapis.com/auth/admin.datatransfer',
-  'https://www.googleapis.com/auth/apps.licensing',
-  'https://www.googleapis.com/auth/ediscovery',
-  'https://www.googleapis.com/auth/admin.directory.orgunit',
-  'https://www.googleapis.com/auth/cloud-identity.policies'
-];
-
-const TOKEN_PATH = path.join(process.cwd(), 'token.json');
-const CREDENTIALS_PATH = path.join(process.cwd(), 'credentials.json');
+import { SCOPES, TOKEN_PATH, CREDENTIALS_PATH } from './config.js';
 
 async function main() {
   const content = await fs.readFile(CREDENTIALS_PATH, 'utf8');
   const keys = JSON.parse(content);
   const key = keys.installed || keys.web;
-  
+
   if (!key) {
     throw new Error('Invalid credentials.json format: missing "web" or "installed" settings.');
   }
 
   // Use the registered redirect URI
   const redirectUri = key.redirect_uris ? key.redirect_uris.find(uri => uri.includes('static/oauth/oauth.html')) || key.redirect_uris[0] : 'urn:ietf:wg:oauth:2.0:oob';
-  
+
   console.log(`Using redirect URI: ${redirectUri}`);
-  
+
   const oAuth2Client = new google.auth.OAuth2(
     key.client_id,
     key.client_secret,
@@ -61,14 +45,14 @@ async function main() {
     try {
       const { tokens } = await oAuth2Client.getToken(code.trim());
       console.log('Token received successfully.');
-      
+
       const payload = JSON.stringify({
         type: 'authorized_user',
         client_id: key.client_id,
         client_secret: key.client_secret,
         refresh_token: tokens.refresh_token,
       }, null, 2);
-      
+
       await fs.writeFile(TOKEN_PATH, payload);
       console.log(`Token stored to ${TOKEN_PATH}`);
     } catch (err) {
