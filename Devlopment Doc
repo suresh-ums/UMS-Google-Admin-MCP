@@ -19,6 +19,17 @@ Client ID: 662050543062-ide5f8cfql74h2vu34sjpjss1vqpp98f.apps.googleusercontent.
 API Scope : https://www.googleapis.com/auth/admin.directory.user,https://www.googleapis.com/auth/admin.directory.group,https://www.googleapis.com/auth/admin.directory.group.member,https://www.googleapis.com/auth/admin.directory.domain.readonly,https://www.googleapis.com/auth/admin.directory.device.mobile,https://www.googleapis.com/auth/admin.datatransfer,https://www.googleapis.com/auth/apps.licensing,https://www.googleapis.com/auth/ediscovery,https://www.googleapis.com/auth/admin.directory.orgunit,https://www.googleapis.com/auth/cloud-identity.policies
 
 Add Test User's in Consent Screen ( admin user email id )
+
+Enable Admin Roles : https://admin.google.com/ac/roles
+Directory API → User Schema Management
+What Each Role Covers
+Role Schema Access  Notes
+Super Admin✅ Full All permissions
+User Management Admin✅ Full Includes schema read/write
+
+Create Custom Role All✅ If granted 
+Enable All permissions to admin account.
+
 Run authorized.js and copy code Paste code in console and save 
 Token stored to D:\Python Workspace\UMS-MCP-GeminiEnterpeises\google-admin-mcp-local\token.json
 Clade Desktop MCP: Link MCP in Claude

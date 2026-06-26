@@ -1,23 +1,6 @@
 import { google } from "googleapis";
 import fs from "fs/promises";
-import path from "path";
-import { fileURLToPath } from "url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-// Google Admin SDK configuration
-const SCOPES = [
-  'https://www.googleapis.com/auth/admin.directory.user',
-  'https://www.googleapis.com/auth/admin.directory.group',
-  'https://www.googleapis.com/auth/admin.directory.group.member',
-  'https://www.googleapis.com/auth/admin.directory.domain.readonly',
-  'https://www.googleapis.com/auth/admin.directory.device.mobile',
-  'https://www.googleapis.com/auth/admin.datatransfer',
-  'https://www.googleapis.com/auth/apps.licensing',
-  'https://www.googleapis.com/auth/ediscovery',
-  'https://www.googleapis.com/auth/admin.directory.orgunit',
-  'https://www.googleapis.com/auth/cloud-identity.policies'
-];
+import { SCOPES, TOKEN_PATH } from "./scripts/config.js";
 
 // Authentication helper function
 export async function loadSavedCredentials() {
@@ -30,8 +13,7 @@ export async function loadSavedCredentials() {
     }
 
     // Fallback to local token.json resolved relative to this module
-    const tokenPath = path.join(__dirname, 'token.json');
-    const content = await fs.readFile(tokenPath, 'utf8');
+    const content = await fs.readFile(TOKEN_PATH, 'utf8');
     const credentials = JSON.parse(content);
     return google.auth.fromJSON(credentials);
   } catch (err) {
@@ -1329,4 +1311,3 @@ export async function listGroupMembers(groupKey, maxResults = 100) {
     throw new Error(`Failed to list group members: ${error.message}`);
   }
 }
- 

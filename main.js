@@ -48,6 +48,67 @@ import {
   listGroupMembers
 } from "./google.js";
 
+import {
+  listBackupVerificationCodes,
+  generateBackupVerificationCodes,
+  invalidateBackupVerificationCodes,
+  listUserOAuthTokens,
+  revokeUserOAuthToken,
+  listAdminRoles,
+  assignAdminRole,
+  removeAdminRoleAssignment,
+  listUserRoleAssignments,
+  createAdminRole,
+  deleteAdminRole
+} from "./tools/security.js";
+
+import {
+  getMobileDevice,
+  approveMobileDevice,
+  listMobileDevices,
+  listChromeOSDevices,
+  deprovisionChromeOSDevice
+} from "./tools/devices.js";
+
+import {
+  getAdminAuditLogs,
+  getUserLoginActivities,
+  getUserDriveActivities,
+  getCustomerUsageReport,
+  getUserUsageReport
+} from "./tools/reports.js";
+
+import {
+  listCustomSchemas,
+  createCustomSchema,
+  updateCustomFields,
+  listResourceCalendars,
+  createResourceCalendar,
+  listBuildings,
+  createBuilding,
+  listFeatures,
+  createFeature
+} from "./tools/settings.js";
+
+import {
+  listUserLicenses,
+  assignLicense,
+  reclaimLicense
+} from "./tools/licensing.js";
+
+import {
+  listDomains,
+  getDomain,
+  insertDomain,
+  deleteDomain
+} from "./tools/domains.js";
+
+import {
+  listUserAliases,
+  addUserAlias,
+  removeUserAlias
+} from "./tools/aliases.js";
+
 // Tool definitions
 const tools = [
   {
@@ -492,6 +553,389 @@ const tools = [
       policyName: z.string().min(1, "Policy name is required (e.g. policies/12345)"),
     }),
     execute: (args) => deletePolicy(args.policyName),
+  },
+
+  // --- Security & Access Management ---
+  {
+    name: "listBackupVerificationCodes",
+    description: "List backup verification codes for a user",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args) => listBackupVerificationCodes(args.userKey),
+  },
+  {
+    name: "generateBackupVerificationCodes",
+    description: "Generate new backup verification codes for a user",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args) => generateBackupVerificationCodes(args.userKey),
+  },
+  {
+    name: "invalidateBackupVerificationCodes",
+    description: "Invalidate all backup verification codes for a user",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args) => invalidateBackupVerificationCodes(args.userKey),
+  },
+  {
+    name: "listUserOAuthTokens",
+    description: "List OAuth tokens granted by a user",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args) => listUserOAuthTokens(args.userKey),
+  },
+  {
+    name: "revokeUserOAuthToken",
+    description: "Revoke a specific OAuth token/application access for a user",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      clientId: z.string().min(1, "Client ID is required"),
+    }),
+    execute: (args) => revokeUserOAuthToken(args.userKey, args.clientId),
+  },
+  {
+    name: "listAdminRoles",
+    description: "List administrator roles defined for the customer",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => listAdminRoles(),
+  },
+  {
+    name: "assignAdminRole",
+    description: "Assign an administrator role to a user",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      roleId: z.string().min(1, "Role ID is required"),
+      scopeType: z.enum(["SYSTEM", "CUSTOMER"]).default("SYSTEM"),
+    }),
+    execute: (args) => assignAdminRole(args.userKey, args.roleId, args.scopeType),
+  },
+  {
+    name: "removeAdminRoleAssignment",
+    description: "Remove an administrator role assignment",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      roleAssignmentId: z.string().min(1, "Role Assignment ID is required"),
+    }),
+    execute: (args) => removeAdminRoleAssignment(args.roleAssignmentId),
+  },
+  {
+    name: "listUserRoleAssignments",
+    description: "List all administrator role assignments for a specific user",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args) => listUserRoleAssignments(args.userKey),
+  },
+  {
+    name: "createAdminRole",
+    description: "Create a custom administrator role with specific privileges",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      roleName: z.string().min(1, "Role Name is required"),
+      description: z.string().optional().describe("Description of the administrative role"),
+      privileges: z.any().describe("An array of RolePrivilege definitions (as JSON object or string)"),
+    }),
+    execute: (args) => createAdminRole(args.roleName, args.description, args.privileges),
+  },
+  {
+    name: "deleteAdminRole",
+    description: "Delete a custom administrator role",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      roleId: z.string().min(1, "Role ID is required"),
+    }),
+    execute: (args) => deleteAdminRole(args.roleId),
+  },
+
+  // --- Device & Endpoint Management ---
+  {
+    name: "getMobileDevice",
+    description: "Get detailed information about a mobile device",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      resourceId: z.string().min(1, "Resource ID is required"),
+    }),
+    execute: (args) => getMobileDevice(args.resourceId),
+  },
+  {
+    name: "approveMobileDevice",
+    description: "Approve a pending mobile device in the MDM queue",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      resourceId: z.string().min(1, "Resource ID is required"),
+    }),
+    execute: (args) => approveMobileDevice(args.resourceId),
+  },
+  {
+    name: "listMobileDevices",
+    description: "List mobile devices in MDM inventory (with optional query filter)",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      query: z.string().optional().describe("Search query to filter devices (e.g. email or status)"),
+      maxResults: z.number().int().min(1).max(100).optional().default(100).describe("Maximum number of devices to return"),
+    }),
+    execute: (args) => listMobileDevices(args.query, args.maxResults),
+  },
+  {
+    name: "listChromeOSDevices",
+    description: "List all ChromeOS devices in the customer account",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => listChromeOSDevices(),
+  },
+  {
+    name: "deprovisionChromeOSDevice",
+    description: "Deprovision/retire a ChromeOS device",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      deviceId: z.string().min(1, "Device ID is required"),
+      deprovisionReason: z.enum(["different_model_replaced", "retire_device", "upgrade_license", "broken", "stolen"]).describe("Reason for deprovisioning"),
+    }),
+    execute: (args) => deprovisionChromeOSDevice(args.deviceId, args.deprovisionReason),
+  },
+
+  // --- Compliance & Audit Logs (Reports API) ---
+  {
+    name: "getAdminAuditLogs",
+    description: "Retrieve Admin Console audit activity logs",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      maxResults: z.number().optional().default(100),
+    }),
+    execute: (args) => getAdminAuditLogs(args.maxResults),
+  },
+  {
+    name: "getUserLoginActivities",
+    description: "Retrieve user login activity logs",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      maxResults: z.number().optional().default(100),
+    }),
+    execute: (args) => getUserLoginActivities(args.userKey, args.maxResults),
+  },
+  {
+    name: "getUserDriveActivities",
+    description: "Retrieve user Drive activity logs",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      maxResults: z.number().optional().default(100),
+    }),
+    execute: (args) => getUserDriveActivities(args.userKey, args.maxResults),
+  },
+  {
+    name: "getCustomerUsageReport",
+    description: "Retrieve customer domain-wide Workspace product utilization reports",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      date: z.string().min(1, "Date in YYYY-MM-DD format is required"),
+      parameters: z.string().optional().describe("Comma-separated list of metrics/parameters to filter"),
+    }),
+    execute: (args) => getCustomerUsageReport(args.date, args.parameters),
+  },
+  {
+    name: "getUserUsageReport",
+    description: "Retrieve user-specific Workspace product utilization reports",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      date: z.string().min(1, "Date in YYYY-MM-DD format is required"),
+      parameters: z.string().optional().describe("Comma-separated list of metrics/parameters to filter"),
+    }),
+    execute: (args) => getUserUsageReport(args.userKey, args.date, args.parameters),
+  },
+
+  // --- Advanced Directory Settings ---
+  {
+    name: "listCustomSchemas",
+    description: "List custom directory user schemas",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => listCustomSchemas(),
+  },
+  {
+    name: "createCustomSchema",
+    description: "Create a custom directory user schema",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      schemaName: z.string().min(1, "Schema name is required"),
+      fields: z.any().describe("An array of SchemaField definitions (as JSON object or string)"),
+    }),
+    execute: (args) => createCustomSchema(args.schemaName, args.fields),
+  },
+  {
+    name: "updateCustomFields",
+    description: "Update custom schema field values on a user",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      customFields: z.any().describe("The custom fields JSON object (schema values) to update"),
+    }),
+    execute: (args) => updateCustomFields(args.userKey, args.customFields),
+  },
+  {
+    name: "listResourceCalendars",
+    description: "List shared resource calendars (e.g. conference rooms)",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => listResourceCalendars(),
+  },
+  {
+    name: "createResourceCalendar",
+    description: "Create a shared resource calendar (e.g. conference room)",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      resourceId: z.string().min(1, "Unique Resource ID is required"),
+      resourceName: z.string().min(1, "Resource Name is required"),
+      resourceType: z.string().min(1, "Resource Type is required (e.g. Conference Room)"),
+    }),
+    execute: (args) => createResourceCalendar(args.resourceId, args.resourceName, args.resourceType),
+  },
+  {
+    name: "listBuildings",
+    description: "List office buildings registered in the customer account",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => listBuildings(),
+  },
+  {
+    name: "createBuilding",
+    description: "Create/register a physical office building",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      buildingId: z.string().min(1, "Building ID is required"),
+      buildingName: z.string().min(1, "Building Name is required"),
+      description: z.string().optional().describe("Description/address of the building"),
+      floorNames: z.array(z.string()).min(1).optional().describe("List of floor names in the building (e.g. ['Ground Floor', '1st Floor'])"),
+    }),
+    execute: (args) => createBuilding(args.buildingId, args.buildingName, args.description, args.floorNames),
+  },
+  {
+    name: "listFeatures",
+    description: "List room/resource feature amenities registered in the account",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => listFeatures(),
+  },
+  {
+    name: "createFeature",
+    description: "Create/register a new resource amenity feature",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      name: z.string().min(1, "Feature name is required"),
+    }),
+    execute: (args) => createFeature(args.name),
+  },
+
+  // --- Licensing & Subscription Management ---
+  {
+    name: "listUserLicenses",
+    description: "List Workspace license assignments for a user",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args) => listUserLicenses(args.userKey),
+  },
+  {
+    name: "assignLicense",
+    description: "Assign a Google Workspace SKU license to a user",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      skuId: z.string().min(1, "SKU ID is required"),
+    }),
+    execute: (args) => assignLicense(args.userKey, args.skuId),
+  },
+  {
+    name: "reclaimLicense",
+    description: "Reclaim/remove a Google Workspace SKU license from a user",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      skuId: z.string().min(1, "SKU ID is required"),
+    }),
+    execute: (args) => reclaimLicense(args.userKey, args.skuId),
+  },
+
+  // --- Domain & Domain Aliases Management ---
+  {
+    name: "listDomains",
+    description: "List verified domains and domain aliases in the customer account",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => listDomains(),
+  },
+  {
+    name: "getDomain",
+    description: "Retrieve details of a specific verified domain",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      domainName: z.string().min(1, "Domain name is required"),
+    }),
+    execute: (args) => getDomain(args.domainName),
+  },
+  {
+    name: "insertDomain",
+    description: "Register a secondary domain in the customer account",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      domainName: z.string().min(1, "Domain name is required"),
+    }),
+    execute: (args) => insertDomain(args.domainName),
+  },
+  {
+    name: "deleteDomain",
+    description: "Delete a secondary domain from the customer account",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      domainName: z.string().min(1, "Domain name is required"),
+    }),
+    execute: (args) => deleteDomain(args.domainName),
+  },
+
+  // --- User Email Aliases Management ---
+  {
+    name: "listUserAliases",
+    description: "List email aliases associated with a specific user",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args) => listUserAliases(args.userKey),
+  },
+  {
+    name: "addUserAlias",
+    description: "Add a secondary email alias for a user",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      aliasEmail: z.string().min(1, "Alias email address is required"),
+    }),
+    execute: (args) => addUserAlias(args.userKey, args.aliasEmail),
+  },
+  {
+    name: "removeUserAlias",
+    description: "Remove an email alias from a user",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      aliasEmail: z.string().min(1, "Alias email address is required"),
+    }),
+    execute: (args) => removeUserAlias(args.userKey, args.aliasEmail),
   },
 ];
 
