@@ -12,6 +12,7 @@ WORKDIR /app
 
 # Copy package files
 COPY --chown=appuser:appgroup package*.json ./
+COPY --chown=appuser:appgroup scripts/ ./scripts/
 
 # Install dependencies as non-root user
 USER appuser
@@ -26,5 +27,5 @@ ENV NODE_ENV=production
 # Ensure the user is set to appuser
 USER appuser
 
-# Set the entrypoint to run the application
-ENTRYPOINT ["node", "main.js"] 
+# Set the entrypoint to run the application via npm to support PORT passing
+CMD ["npm", "start"]
