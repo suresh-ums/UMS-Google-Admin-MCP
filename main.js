@@ -1,3 +1,4 @@
+import { tokenStore } from "./token-store.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
 // Workaround for FastMCP completions capability check bug
@@ -9,8 +10,10 @@ Server.prototype.assertRequestHandlerCapability = function (method) {
   return originalAssert.call(this, method);
 };
 
+import crypto from 'crypto';
 import { FastMCP } from "fastmcp";
 import { z } from "zod";
+import { logger } from "./utils/logger.js";
 import {
   listUsers,
   addUser,
@@ -52,6 +55,7 @@ import {
   listBackupVerificationCodes,
   generateBackupVerificationCodes,
   invalidateBackupVerificationCodes,
+  turnOff2StepVerification,
   listUserOAuthTokens,
   revokeUserOAuthToken,
   listAdminRoles,
@@ -84,6 +88,7 @@ import {
   updateCustomFields,
   listResourceCalendars,
   createResourceCalendar,
+  updateResourceCalendar,
   listBuildings,
   createBuilding,
   listFeatures,
@@ -109,8 +114,39 @@ import {
   removeUserAlias
 } from "./tools/aliases.js";
 
+import {
+  generateAuthUrl,
+  getUserAuthStatus,
+  submitAuthCode,
+  refreshAccessToken
+} from "./tools/auth.js";
+
+import {
+  resetUserDataWipe,
+  resumeUserDataWipe
+} from "./tools/user_reset.js";
+
 // Tool definitions
 const tools = [
+  {
+    name: "getUserAuthStatus",
+    description: "Check if the current user is authenticated with Google. Run this first.",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: (args, { session }) => getUserAuthStatus(getUserId(session)),
+  },
+  {
+    name: "logoutCurrentUser",
+    description: "Remove stored Google credentials for the current user",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({}),
+    execute: (args, { session }) => {
+      const userId = getUserId(session);
+      tokenStore.delete(userId);
+      return { content: [{ type: "text", text: `✅ Logged out successfully for user '${userId}'.` }] };
+    },
+  },
+
   {
     name: "listUsers",
     description: "List users from Google Admin Directory",
@@ -123,7 +159,7 @@ const tools = [
       query: z.string().optional(),
       maxResults: z.number().optional(),
     }),
-    execute: (args) => listUsers(args.domain, args.query, args.maxResults),
+    execute: (args, { session }) => listUsers(getUserId(session), args.domain, args.query, args.maxResults),
   },
   {
     name: "addUser",
@@ -137,7 +173,7 @@ const tools = [
       firstName: z.string().min(1, "First name is required"),
       lastName: z.string().min(1, "Last name is required"),
     }),
-    execute: (args) => addUser(args.primaryEmail, args.firstName, args.lastName),
+    execute: (args, { session }) => addUser(getUserId(session), args.primaryEmail, args.firstName, args.lastName),
   },
   {
     name: "suspendUser",
@@ -149,7 +185,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => suspendUser(args.userKey),
+    execute: (args, { session }) => suspendUser(getUserId(session), args.userKey),
   },
   {
     name: "unsuspendUser",
@@ -161,7 +197,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => unsuspendUser(args.userKey),
+    execute: (args, { session }) => unsuspendUser(getUserId(session), args.userKey),
   },
   {
     name: "getUser",
@@ -173,7 +209,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => getUser(args.userKey),
+    execute: (args, { session }) => getUser(getUserId(session), args.userKey),
   },
   {
     name: "updateUser",
@@ -191,7 +227,7 @@ const tools = [
       password: z.string().optional(),
       suspended: z.boolean().optional(),
     }),
-    execute: (args) => updateUser(args.userKey, args),
+    execute: (args, { session }) => updateUser(getUserId(session), args.userKey, args),
   },
   {
     name: "makeUserAdmin",
@@ -204,7 +240,7 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       isAdmin: z.boolean(),
     }),
-    execute: (args) => makeUserAdmin(args.userKey, args.isAdmin),
+    execute: (args, { session }) => makeUserAdmin(getUserId(session), args.userKey, args.isAdmin),
   },
   {
     name: "deleteUser",
@@ -216,7 +252,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => deleteUser(args.userKey),
+    execute: (args, { session }) => deleteUser(getUserId(session), args.userKey),
   },
   {
     name: "undeleteUser",
@@ -228,7 +264,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => undeleteUser(args.userKey),
+    execute: (args, { session }) => undeleteUser(getUserId(session), args.userKey),
   },
   {
     name: "createUserRelationship",
@@ -242,7 +278,7 @@ const tools = [
       type: z.enum(["manager", "assistant", "referred_by", "partner"]),
       value: z.string().email("Relation value must be a valid email address"),
     }),
-    execute: (args) => createUserRelationship(args.userKey, args.type, args.value),
+    execute: (args, { session }) => createUserRelationship(getUserId(session), args.userKey, args.type, args.value),
   },
   {
     name: "updateUserRelationship",
@@ -256,7 +292,7 @@ const tools = [
       type: z.enum(["manager", "assistant", "referred_by", "partner"]),
       value: z.string().email("New relation value must be a valid email address"),
     }),
-    execute: (args) => updateUserRelationship(args.userKey, args.type, args.value),
+    execute: (args, { session }) => updateUserRelationship(getUserId(session), args.userKey, args.type, args.value),
   },
   {
     name: "deleteUserRelationship",
@@ -269,7 +305,7 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       type: z.enum(["manager", "assistant", "referred_by", "partner"]),
     }),
-    execute: (args) => deleteUserRelationship(args.userKey, args.type),
+    execute: (args, { session }) => deleteUserRelationship(getUserId(session), args.userKey, args.type),
   },
   {
     name: "listUserRelationships",
@@ -281,7 +317,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => listUserRelationships(args.userKey),
+    execute: (args, { session }) => listUserRelationships(getUserId(session), args.userKey),
   },
   {
     name: "listAllAccountUsers",
@@ -294,7 +330,7 @@ const tools = [
       query: z.string().optional(),
       maxResults: z.number().optional(),
     }),
-    execute: (args) => listAllAccountUsers(args.query, args.maxResults),
+    execute: (args, { session }) => listAllAccountUsers(getUserId(session), args.query, args.maxResults),
   },
   {
     name: "listRecentlyDeletedUsers",
@@ -304,7 +340,7 @@ const tools = [
       destructiveHint: false
     },
     parameters: z.object({}),
-    execute: () => listRecentlyDeletedUsers(),
+    execute: (args, { session }) => listRecentlyDeletedUsers(getUserId(session)),
   },
   {
     name: "getUserAsNonAdmin",
@@ -316,7 +352,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => getUserAsNonAdmin(args.userKey),
+    execute: (args, { session }) => getUserAsNonAdmin(getUserId(session), args.userKey),
   },
   {
     name: "getUserPhoto",
@@ -328,7 +364,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => getUserPhoto(args.userKey),
+    execute: (args, { session }) => getUserPhoto(getUserId(session), args.userKey),
   },
   {
     name: "updateUserPhoto",
@@ -341,7 +377,7 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       photoBase64: z.string().min(1, "Base64 encoded image string is required"),
     }),
-    execute: (args) => updateUserPhoto(args.userKey, args.photoBase64),
+    execute: (args, { session }) => updateUserPhoto(getUserId(session), args.userKey, args.photoBase64),
   },
   {
     name: "deleteUserPhoto",
@@ -353,7 +389,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => deleteUserPhoto(args.userKey),
+    execute: (args, { session }) => deleteUserPhoto(getUserId(session), args.userKey),
   },
   {
     name: "applyDomainSecurityBaseline",
@@ -366,7 +402,7 @@ const tools = [
       domains: z.array(z.string()).optional(),
       enforcePasswordPolicy: z.boolean().default(false),
     }),
-    execute: (args) => applyDomainSecurityBaseline(args.domains, args.enforcePasswordPolicy),
+    execute: (args, { session }) => applyDomainSecurityBaseline(getUserId(session), args.domains, args.enforcePasswordPolicy),
   },
   {
     name: "executeOffboardingWorkflow",
@@ -382,7 +418,7 @@ const tools = [
       archiveLicense: z.boolean().default(true),
       dryRun: z.boolean().default(true),
     }),
-    execute: (args) => executeOffboardingWorkflow(args.userKey, args.managerKey, args.createVaultHold, args.archiveLicense, args.dryRun),
+    execute: (args, { session }) => executeOffboardingWorkflow(getUserId(session), args.userKey, args.managerKey, args.createVaultHold, args.archiveLicense, args.dryRun),
   },
   {
     name: "listOrgUnits",
@@ -392,7 +428,7 @@ const tools = [
       destructiveHint: false
     },
     parameters: z.object({}),
-    execute: () => listOrgUnits(),
+    execute: (args, { session }) => listOrgUnits(getUserId(session)),
   },
   {
     name: "createOrgUnit",
@@ -406,7 +442,7 @@ const tools = [
       parentOrgUnitPath: z.string().default("/"),
       description: z.string().optional(),
     }),
-    execute: (args) => createOrgUnit(args.name, args.parentOrgUnitPath, args.description),
+    execute: (args, { session }) => createOrgUnit(getUserId(session), args.name, args.parentOrgUnitPath, args.description),
   },
   {
     name: "listGroups",
@@ -419,7 +455,7 @@ const tools = [
       query: z.string().optional(),
       maxResults: z.number().optional(),
     }),
-    execute: (args) => listGroups(args.query, args.maxResults),
+    execute: (args, { session }) => listGroups(getUserId(session), args.query, args.maxResults),
   },
   {
     name: "createGroup",
@@ -433,7 +469,7 @@ const tools = [
       name: z.string().min(1, "Name is required"),
       description: z.string().optional(),
     }),
-    execute: (args) => createGroup(args.email, args.name, args.description),
+    execute: (args, { session }) => createGroup(getUserId(session), args.email, args.name, args.description),
   },
   {
     name: "updateGroup",
@@ -448,7 +484,7 @@ const tools = [
       name: z.string().optional(),
       description: z.string().optional(),
     }),
-    execute: (args) => updateGroup(args.groupKey, args),
+    execute: (args, { session }) => updateGroup(getUserId(session), args.groupKey, args),
   },
   {
     name: "addGroupMember",
@@ -462,7 +498,7 @@ const tools = [
       email: z.string().email("Invalid email format"),
       role: z.enum(["MEMBER", "OWNER", "MANAGER"]).default("MEMBER"),
     }),
-    execute: (args) => addGroupMember(args.groupKey, args.email, args.role),
+    execute: (args, { session }) => addGroupMember(getUserId(session), args.groupKey, args.email, args.role),
   },
   {
     name: "removeGroupMember",
@@ -475,7 +511,7 @@ const tools = [
       groupKey: z.string().min(1, "Group email or ID is required"),
       memberKey: z.string().min(1, "Member email or ID is required"),
     }),
-    execute: (args) => removeGroupMember(args.groupKey, args.memberKey),
+    execute: (args, { session }) => removeGroupMember(getUserId(session), args.groupKey, args.memberKey),
   },
   {
     name: "listGroupMembers",
@@ -488,7 +524,7 @@ const tools = [
       groupKey: z.string().min(1, "Group email or ID is required"),
       maxResults: z.number().optional(),
     }),
-    execute: (args) => listGroupMembers(args.groupKey, args.maxResults),
+    execute: (args, { session }) => listGroupMembers(getUserId(session), args.groupKey, args.maxResults),
   },
   {
     name: "listPolicies",
@@ -502,7 +538,7 @@ const tools = [
       pageSize: z.number().optional(),
       pageToken: z.string().optional(),
     }),
-    execute: (args) => listPolicies(args.filter, args.pageSize, args.pageToken),
+    execute: (args, { session }) => listPolicies(getUserId(session), args.filter, args.pageSize, args.pageToken),
   },
   {
     name: "getPolicy",
@@ -514,7 +550,7 @@ const tools = [
     parameters: z.object({
       policyName: z.string().min(1, "Policy name is required (e.g. policies/12345)"),
     }),
-    execute: (args) => getPolicy(args.policyName),
+    execute: (args, { session }) => getPolicy(getUserId(session), args.policyName),
   },
   {
     name: "createPolicy",
@@ -526,7 +562,7 @@ const tools = [
     parameters: z.object({
       policyPayload: z.any().describe("The JSON object payload representing the policy to create"),
     }),
-    execute: (args) => createPolicy(args.policyPayload),
+    execute: (args, { session }) => createPolicy(getUserId(session), args.policyPayload),
   },
   {
     name: "patchPolicy",
@@ -540,7 +576,7 @@ const tools = [
       policyPayload: z.any().describe("The JSON object fields to update"),
       updateMask: z.string().optional().describe("Comma-separated list of fields being updated (e.g. setting.value)"),
     }),
-    execute: (args) => patchPolicy(args.policyName, args.policyPayload, args.updateMask),
+    execute: (args, { session }) => patchPolicy(getUserId(session), args.policyName, args.policyPayload, args.updateMask),
   },
   {
     name: "deletePolicy",
@@ -552,7 +588,7 @@ const tools = [
     parameters: z.object({
       policyName: z.string().min(1, "Policy name is required (e.g. policies/12345)"),
     }),
-    execute: (args) => deletePolicy(args.policyName),
+    execute: (args, { session }) => deletePolicy(getUserId(session), args.policyName),
   },
 
   // --- Security & Access Management ---
@@ -563,7 +599,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => listBackupVerificationCodes(args.userKey),
+    execute: (args, { session }) => listBackupVerificationCodes(getUserId(session), args.userKey),
   },
   {
     name: "generateBackupVerificationCodes",
@@ -572,7 +608,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => generateBackupVerificationCodes(args.userKey),
+    execute: (args, { session }) => generateBackupVerificationCodes(getUserId(session), args.userKey),
   },
   {
     name: "invalidateBackupVerificationCodes",
@@ -581,7 +617,16 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => invalidateBackupVerificationCodes(args.userKey),
+    execute: (args, { session }) => invalidateBackupVerificationCodes(getUserId(session), args.userKey),
+  },
+  {
+    name: "turnOff2StepVerification",
+    description: "Turn off 2-Step Verification for a user",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args, { session }) => turnOff2StepVerification(getUserId(session), args.userKey),
   },
   {
     name: "listUserOAuthTokens",
@@ -590,7 +635,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => listUserOAuthTokens(args.userKey),
+    execute: (args, { session }) => listUserOAuthTokens(getUserId(session), args.userKey),
   },
   {
     name: "revokeUserOAuthToken",
@@ -600,14 +645,14 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       clientId: z.string().min(1, "Client ID is required"),
     }),
-    execute: (args) => revokeUserOAuthToken(args.userKey, args.clientId),
+    execute: (args, { session }) => revokeUserOAuthToken(getUserId(session), args.userKey, args.clientId),
   },
   {
     name: "listAdminRoles",
     description: "List administrator roles defined for the customer",
     annotations: { readOnlyHint: true, destructiveHint: false },
     parameters: z.object({}),
-    execute: () => listAdminRoles(),
+    execute: (args, { session }) => listAdminRoles(getUserId(session)),
   },
   {
     name: "assignAdminRole",
@@ -618,7 +663,7 @@ const tools = [
       roleId: z.string().min(1, "Role ID is required"),
       scopeType: z.enum(["SYSTEM", "CUSTOMER"]).default("SYSTEM"),
     }),
-    execute: (args) => assignAdminRole(args.userKey, args.roleId, args.scopeType),
+    execute: (args, { session }) => assignAdminRole(getUserId(session), args.userKey, args.roleId, args.scopeType),
   },
   {
     name: "removeAdminRoleAssignment",
@@ -627,7 +672,7 @@ const tools = [
     parameters: z.object({
       roleAssignmentId: z.string().min(1, "Role Assignment ID is required"),
     }),
-    execute: (args) => removeAdminRoleAssignment(args.roleAssignmentId),
+    execute: (args, { session }) => removeAdminRoleAssignment(getUserId(session), args.roleAssignmentId),
   },
   {
     name: "listUserRoleAssignments",
@@ -636,7 +681,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => listUserRoleAssignments(args.userKey),
+    execute: (args, { session }) => listUserRoleAssignments(getUserId(session), args.userKey),
   },
   {
     name: "createAdminRole",
@@ -647,7 +692,7 @@ const tools = [
       description: z.string().optional().describe("Description of the administrative role"),
       privileges: z.any().describe("An array of RolePrivilege definitions (as JSON object or string)"),
     }),
-    execute: (args) => createAdminRole(args.roleName, args.description, args.privileges),
+    execute: (args, { session }) => createAdminRole(getUserId(session), args.roleName, args.description, args.privileges),
   },
   {
     name: "deleteAdminRole",
@@ -656,7 +701,7 @@ const tools = [
     parameters: z.object({
       roleId: z.string().min(1, "Role ID is required"),
     }),
-    execute: (args) => deleteAdminRole(args.roleId),
+    execute: (args, { session }) => deleteAdminRole(getUserId(session), args.roleId),
   },
 
   // --- Device & Endpoint Management ---
@@ -667,7 +712,7 @@ const tools = [
     parameters: z.object({
       resourceId: z.string().min(1, "Resource ID is required"),
     }),
-    execute: (args) => getMobileDevice(args.resourceId),
+    execute: (args, { session }) => getMobileDevice(getUserId(session), args.resourceId),
   },
   {
     name: "approveMobileDevice",
@@ -676,7 +721,7 @@ const tools = [
     parameters: z.object({
       resourceId: z.string().min(1, "Resource ID is required"),
     }),
-    execute: (args) => approveMobileDevice(args.resourceId),
+    execute: (args, { session }) => approveMobileDevice(getUserId(session), args.resourceId),
   },
   {
     name: "listMobileDevices",
@@ -686,14 +731,14 @@ const tools = [
       query: z.string().optional().describe("Search query to filter devices (e.g. email or status)"),
       maxResults: z.number().int().min(1).max(100).optional().default(100).describe("Maximum number of devices to return"),
     }),
-    execute: (args) => listMobileDevices(args.query, args.maxResults),
+    execute: (args, { session }) => listMobileDevices(getUserId(session), args.query, args.maxResults),
   },
   {
     name: "listChromeOSDevices",
     description: "List all ChromeOS devices in the customer account",
     annotations: { readOnlyHint: true, destructiveHint: false },
     parameters: z.object({}),
-    execute: () => listChromeOSDevices(),
+    execute: (args, { session }) => listChromeOSDevices(getUserId(session)),
   },
   {
     name: "deprovisionChromeOSDevice",
@@ -703,7 +748,7 @@ const tools = [
       deviceId: z.string().min(1, "Device ID is required"),
       deprovisionReason: z.enum(["different_model_replaced", "retire_device", "upgrade_license", "broken", "stolen"]).describe("Reason for deprovisioning"),
     }),
-    execute: (args) => deprovisionChromeOSDevice(args.deviceId, args.deprovisionReason),
+    execute: (args, { session }) => deprovisionChromeOSDevice(getUserId(session), args.deviceId, args.deprovisionReason),
   },
 
   // --- Compliance & Audit Logs (Reports API) ---
@@ -714,7 +759,7 @@ const tools = [
     parameters: z.object({
       maxResults: z.number().optional().default(100),
     }),
-    execute: (args) => getAdminAuditLogs(args.maxResults),
+    execute: (args, { session }) => getAdminAuditLogs(getUserId(session), args.maxResults),
   },
   {
     name: "getUserLoginActivities",
@@ -724,7 +769,7 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       maxResults: z.number().optional().default(100),
     }),
-    execute: (args) => getUserLoginActivities(args.userKey, args.maxResults),
+    execute: (args, { session }) => getUserLoginActivities(getUserId(session), args.userKey, args.maxResults),
   },
   {
     name: "getUserDriveActivities",
@@ -734,7 +779,7 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       maxResults: z.number().optional().default(100),
     }),
-    execute: (args) => getUserDriveActivities(args.userKey, args.maxResults),
+    execute: (args, { session }) => getUserDriveActivities(getUserId(session), args.userKey, args.maxResults),
   },
   {
     name: "getCustomerUsageReport",
@@ -744,7 +789,7 @@ const tools = [
       date: z.string().min(1, "Date in YYYY-MM-DD format is required"),
       parameters: z.string().optional().describe("Comma-separated list of metrics/parameters to filter"),
     }),
-    execute: (args) => getCustomerUsageReport(args.date, args.parameters),
+    execute: (args, { session }) => getCustomerUsageReport(getUserId(session), args.date, args.parameters),
   },
   {
     name: "getUserUsageReport",
@@ -755,7 +800,7 @@ const tools = [
       date: z.string().min(1, "Date in YYYY-MM-DD format is required"),
       parameters: z.string().optional().describe("Comma-separated list of metrics/parameters to filter"),
     }),
-    execute: (args) => getUserUsageReport(args.userKey, args.date, args.parameters),
+    execute: (args, { session }) => getUserUsageReport(getUserId(session), args.userKey, args.date, args.parameters),
   },
 
   // --- Advanced Directory Settings ---
@@ -764,7 +809,7 @@ const tools = [
     description: "List custom directory user schemas",
     annotations: { readOnlyHint: true, destructiveHint: false },
     parameters: z.object({}),
-    execute: () => listCustomSchemas(),
+    execute: (args, { session }) => listCustomSchemas(getUserId(session)),
   },
   {
     name: "createCustomSchema",
@@ -774,7 +819,7 @@ const tools = [
       schemaName: z.string().min(1, "Schema name is required"),
       fields: z.any().describe("An array of SchemaField definitions (as JSON object or string)"),
     }),
-    execute: (args) => createCustomSchema(args.schemaName, args.fields),
+    execute: (args, { session }) => createCustomSchema(getUserId(session), args.schemaName, args.fields),
   },
   {
     name: "updateCustomFields",
@@ -784,14 +829,14 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       customFields: z.any().describe("The custom fields JSON object (schema values) to update"),
     }),
-    execute: (args) => updateCustomFields(args.userKey, args.customFields),
+    execute: (args, { session }) => updateCustomFields(getUserId(session), args.userKey, args.customFields),
   },
   {
     name: "listResourceCalendars",
     description: "List shared resource calendars (e.g. conference rooms)",
     annotations: { readOnlyHint: true, destructiveHint: false },
     parameters: z.object({}),
-    execute: () => listResourceCalendars(),
+    execute: (args, { session }) => listResourceCalendars(getUserId(session)),
   },
   {
     name: "createResourceCalendar",
@@ -801,15 +846,32 @@ const tools = [
       resourceId: z.string().min(1, "Unique Resource ID is required"),
       resourceName: z.string().min(1, "Resource Name is required"),
       resourceType: z.string().min(1, "Resource Type is required (e.g. Conference Room)"),
+      buildingId: z.string().optional().describe("Building ID where the resource is located"),
+      floorName: z.string().optional().describe("Floor name where the resource is located"),
+      capacity: z.number().int().optional().describe("Capacity of the resource"),
     }),
-    execute: (args) => createResourceCalendar(args.resourceId, args.resourceName, args.resourceType),
+    execute: (args, { session }) => createResourceCalendar(getUserId(session), args.resourceId, args.resourceName, args.resourceType, args.buildingId, args.floorName, args.capacity),
+  },
+  {
+    name: "updateResourceCalendar",
+    description: "Update an existing shared resource calendar (e.g. conference room)",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      resourceId: z.string().min(1, "Unique Resource ID is required"),
+      resourceName: z.string().optional().describe("New Resource Name"),
+      resourceType: z.string().optional().describe("New Resource Type (e.g. Conference Room)"),
+      buildingId: z.string().optional().describe("New Building ID"),
+      floorName: z.string().optional().describe("New Floor Name"),
+      capacity: z.number().int().optional().describe("New Capacity"),
+    }),
+    execute: (args, { session }) => updateResourceCalendar(getUserId(session), args.resourceId, args.resourceName, args.resourceType, args.buildingId, args.floorName, args.capacity),
   },
   {
     name: "listBuildings",
     description: "List office buildings registered in the customer account",
     annotations: { readOnlyHint: true, destructiveHint: false },
     parameters: z.object({}),
-    execute: () => listBuildings(),
+    execute: (args, { session }) => listBuildings(getUserId(session)),
   },
   {
     name: "createBuilding",
@@ -821,14 +883,14 @@ const tools = [
       description: z.string().optional().describe("Description/address of the building"),
       floorNames: z.array(z.string()).min(1).optional().describe("List of floor names in the building (e.g. ['Ground Floor', '1st Floor'])"),
     }),
-    execute: (args) => createBuilding(args.buildingId, args.buildingName, args.description, args.floorNames),
+    execute: (args, { session }) => createBuilding(getUserId(session), args.buildingId, args.buildingName, args.description, args.floorNames),
   },
   {
     name: "listFeatures",
     description: "List room/resource feature amenities registered in the account",
     annotations: { readOnlyHint: true, destructiveHint: false },
     parameters: z.object({}),
-    execute: () => listFeatures(),
+    execute: (args, { session }) => listFeatures(getUserId(session)),
   },
   {
     name: "createFeature",
@@ -837,7 +899,7 @@ const tools = [
     parameters: z.object({
       name: z.string().min(1, "Feature name is required"),
     }),
-    execute: (args) => createFeature(args.name),
+    execute: (args, { session }) => createFeature(getUserId(session), args.name),
   },
 
   // --- Licensing & Subscription Management ---
@@ -848,7 +910,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => listUserLicenses(args.userKey),
+    execute: (args, { session }) => listUserLicenses(getUserId(session), args.userKey),
   },
   {
     name: "assignLicense",
@@ -858,7 +920,7 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       skuId: z.string().min(1, "SKU ID is required"),
     }),
-    execute: (args) => assignLicense(args.userKey, args.skuId),
+    execute: (args, { session }) => assignLicense(getUserId(session), args.userKey, args.skuId),
   },
   {
     name: "reclaimLicense",
@@ -868,7 +930,7 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       skuId: z.string().min(1, "SKU ID is required"),
     }),
-    execute: (args) => reclaimLicense(args.userKey, args.skuId),
+    execute: (args, { session }) => reclaimLicense(getUserId(session), args.userKey, args.skuId),
   },
 
   // --- Domain & Domain Aliases Management ---
@@ -877,7 +939,7 @@ const tools = [
     description: "List verified domains and domain aliases in the customer account",
     annotations: { readOnlyHint: true, destructiveHint: false },
     parameters: z.object({}),
-    execute: () => listDomains(),
+    execute: (args, { session }) => listDomains(getUserId(session)),
   },
   {
     name: "getDomain",
@@ -886,7 +948,7 @@ const tools = [
     parameters: z.object({
       domainName: z.string().min(1, "Domain name is required"),
     }),
-    execute: (args) => getDomain(args.domainName),
+    execute: (args, { session }) => getDomain(getUserId(session), args.domainName),
   },
   {
     name: "insertDomain",
@@ -895,7 +957,7 @@ const tools = [
     parameters: z.object({
       domainName: z.string().min(1, "Domain name is required"),
     }),
-    execute: (args) => insertDomain(args.domainName),
+    execute: (args, { session }) => insertDomain(getUserId(session), args.domainName),
   },
   {
     name: "deleteDomain",
@@ -904,7 +966,7 @@ const tools = [
     parameters: z.object({
       domainName: z.string().min(1, "Domain name is required"),
     }),
-    execute: (args) => deleteDomain(args.domainName),
+    execute: (args, { session }) => deleteDomain(getUserId(session), args.domainName),
   },
 
   // --- User Email Aliases Management ---
@@ -915,7 +977,7 @@ const tools = [
     parameters: z.object({
       userKey: z.string().min(1, "User email or ID is required"),
     }),
-    execute: (args) => listUserAliases(args.userKey),
+    execute: (args, { session }) => listUserAliases(getUserId(session), args.userKey),
   },
   {
     name: "addUserAlias",
@@ -925,7 +987,7 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       aliasEmail: z.string().min(1, "Alias email address is required"),
     }),
-    execute: (args) => addUserAlias(args.userKey, args.aliasEmail),
+    execute: (args, { session }) => addUserAlias(getUserId(session), args.userKey, args.aliasEmail),
   },
   {
     name: "removeUserAlias",
@@ -935,28 +997,157 @@ const tools = [
       userKey: z.string().min(1, "User email or ID is required"),
       aliasEmail: z.string().min(1, "Alias email address is required"),
     }),
-    execute: (args) => removeUserAlias(args.userKey, args.aliasEmail),
+    execute: (args, { session }) => removeUserAlias(getUserId(session), args.userKey, args.aliasEmail),
+  },
+
+  // --- Authentication ---
+  {
+    name: "generateAuthUrl",
+    description: "Generate URL to authorize the Google Admin MCP server when token expires",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: (args, { session }) => generateAuthUrl(getUserId(session)),
+  },
+  {
+    name: "submitAuthCode",
+    description: "Submit the authorization code obtained from the auth URL to generate and save a new token",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      code: z.string().min(1, "Authorization code is required"),
+    }),
+    execute: (args, { session }) => submitAuthCode(getUserId(session), args.code),
+  },
+  {
+    name: "refreshAccessToken",
+    description: "Force refresh the access token using the stored refresh token. Use this if you get token expiry issues but the refresh token is still valid.",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({}),
+    execute: (args, { session }) => refreshAccessToken(getUserId(session)),
+  },
+
+  // --- User Data Wipe (Delete & Recreate) ---
+  {
+    name: "resetUserDataWipe",
+    description: "Wipe a user's Drive and Photos data by permanently deleting and recreating the account. Requires manual backup confirmation.",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+      confirmBackupCompleted: z.boolean().describe("Pass true to confirm you have completed a Google Vault or Takeout backup before wiping data."),
+    }),
+    execute: (args, { session }) => resetUserDataWipe(getUserId(session), args.userKey, args.confirmBackupCompleted),
+  },
+  {
+    name: "resumeUserDataWipe",
+    description: "Resume a user wipe process that timed out while waiting for the deleted account to be fully purged by Google APIs.",
+    annotations: { readOnlyHint: false, destructiveHint: false },
+    parameters: z.object({
+      userKey: z.string().min(1, "User email or ID is required"),
+    }),
+    execute: (args, { session }) => resumeUserDataWipe(getUserId(session), args.userKey),
   },
 ];
 
 // Initialize and start server
+// 1. Parse command line for local user ID (stdio fallback)
+const args = process.argv.slice(2);
+const userIdArg = args.find(arg => arg.startsWith('--user-id='));
+const localUserId = userIdArg ? userIdArg.split('=')[1] : null;
+
 const server = new FastMCP({
   name: "Google Admin MCP",
-  version: "1.0.0",
+  version: "2.0.0",
   authenticate: async (request) => {
-    const apiKey = process.env.MCP_API_KEY;
-    if (apiKey) {
-      const authHeader = request.headers['authorization'] || '';
-      if (authHeader !== `Bearer ${apiKey}`) {
-        throw new Error("Unauthorized");
-      }
+    // 1. Security Restriction: API Key Check
+    const serverApiKey = process.env.MCP_API_KEY;
+    const clientApiKey = request.headers['x-api-key'] || request.headers['authorization']?.replace('Bearer ', '') || '';
+    
+    // If the server requires an API key, enforce it here for Claude Desktop and other clients
+    if (serverApiKey && clientApiKey !== serverApiKey) {
+      throw new Error("Unauthorized: Invalid or missing x-api-key");
     }
-    return {};
+
+    // 2. Extract identity and context from headers
+    const mcpizeUserId = request.headers['x-user-id'] || '';
+    const xUserEmail = request.headers['x-user-email'] || '';
+    const primaryDomain = request.headers['primary-domain'] || '';
+
+    // Extract from URL query parameter (e.g. ?userId=admin@company.com)
+    let queryUserId = '';
+    if (request.url) {
+       try {
+           const parsedUrl = new URL(request.url, 'http://localhost');
+           queryUserId = parsedUrl.searchParams.get('userId') || '';
+       } catch (e) {
+           console.error("Failed to parse request URL for userId", e);
+       }
+    }
+
+    // Precedence: Query Param > x-user-email Header > X-User-Id Header
+    const finalUserId = queryUserId || xUserEmail || mcpizeUserId;
+
+    if (!finalUserId) {
+      throw new Error("Unauthorized: No user identity provided by headers or query parameters");
+    }
+    
+    // Return session data. This is injected into every tool/prompt execution context
+    return { 
+      userId: finalUserId,
+      primaryDomain: primaryDomain
+    };
   }
 });
 
+// Tool execution wrapper that handles both modes
+function getSessionContext(session) {
+  if (session && session.userId) return session;
+  if (localUserId) return { userId: localUserId, primaryDomain: 'unknown' };
+  throw new Error("No user identity found. Ensure --user-id is passed locally, or headers/query params are set remotely.");
+}
+
+function getUserId(session) {
+  return getSessionContext(session).userId;
+}
+
+// Register dynamic context prompt
+server.addPrompt({
+  name: "google_workspace_context",
+  description: "Get the dynamic configuration context for the current user's Google Workspace",
+  execute: (args, { session }) => {
+    const ctx = getSessionContext(session);
+    return {
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `System Context: The primary domain for this Workspace session is "${ctx.primaryDomain || 'not provided'}". When managing users, groups, or settings, use this domain unless the user specifies otherwise.`
+          }
+        }
+      ]
+    };
+  }
+});
+
+
 // Register all tools
-tools.forEach(tool => server.addTool(tool));
+tools.forEach(tool => {
+  const originalExecute = tool.execute;
+  tool.execute = async (args, context) => {
+    const traceId = crypto.randomUUID();
+    return logger.runWithTrace(traceId, tool.name, async () => {
+      console.info(`Starting execution with args:`, args);
+      try {
+        const result = await originalExecute(args, context);
+        console.info(`Execution completed successfully.`);
+        return result;
+      } catch (error) {
+        console.error(`Execution failed:`, error);
+        throw error;
+      }
+    });
+  };
+  server.addTool(tool);
+});
 
 // Start the server
 const port = process.env.PORT ? parseInt(process.env.PORT, 10) : null;
@@ -967,7 +1158,8 @@ if (port) {
     transportType: "sse",
     sse: {
       port: port,
-      endpoint: "/sse"
+      endpoint: "/sse",
+      messageEndpoint: "/sse/messages"
     }
   });
 } else {

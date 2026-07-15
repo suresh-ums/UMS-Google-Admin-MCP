@@ -1,18 +1,20 @@
 {
   "name": "google-admin-mcp",
-  "version": "1.0.0",
-  "description": "MCP server for Google Admin Directory",
+  "version": "2.0.0",
+  "description": "Multi-Tenant SaaS MCP server for Google Admin Directory",
   "type": "module",
   "main": "main.js",
   "dependencies": {
     "@google-cloud/local-auth": "^2.1.0",
+    "express": "^5.2.1",
     "fastmcp": "^1.21.0",
     "googleapis": "^105.0.0",
     "zod": "^3.22.4"
   },
   "scripts": {
     "start": "node main.js",
-    "authorize": "node scripts/authorize_manual.js"
+    "authorize": "node scripts/authorize_manual.js",
+    "postinstall": "node scripts/patch-mcp-proxy.js"
   },
   "engines": {
     "node": ">=20.0.0"
