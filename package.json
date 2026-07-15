@@ -9,11 +9,13 @@
     "express": "^5.2.1",
     "fastmcp": "^1.21.0",
     "googleapis": "^105.0.0",
+    "mcp-proxy": "^6.5.2",
     "zod": "^3.22.4"
   },
   "scripts": {
     "start": "node main.js",
-    "authorize": "node scripts/authorize_manual.js"
+    "authorize": "node scripts/authorize_manual.js",
+    "postinstall": "node scripts/patch-418.js"
   },
   "engines": {
     "node": ">=20.0.0"
