@@ -1158,8 +1158,8 @@ if (port) {
     transportType: "sse",
     sse: {
       port: port,
-      endpoint: "/sse",
-      messageEndpoint: "/sse/messages"
+      endpoint: "/",
+      messageEndpoint: "/messages"
     }
   });
 } else {

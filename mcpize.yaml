@@ -14,4 +14,4 @@ startCommand:
   command: npm
   args:
     - start
-mcpPath: /sse
+mcpPath: /
