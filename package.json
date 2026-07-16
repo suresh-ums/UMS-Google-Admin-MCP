@@ -14,8 +14,7 @@
   },
   "scripts": {
     "start": "node main.js",
-    "authorize": "node scripts/authorize_manual.js",
-    "postinstall": "node scripts/patch-418.js"
+    "authorize": "node scripts/authorize_manual.js"
   },
   "engines": {
     "node": ">=20.0.0"

@@ -1152,14 +1152,14 @@ tools.forEach(tool => {
 // Start the server
 const port = process.env.PORT ? parseInt(process.env.PORT, 10) : null;
 
-if (port) {
-  console.error(`Starting Google Admin MCP Server in SSE mode on port ${port}...`);
+if (port || process.env.NODE_ENV === "production") {
+  const listenPort = port || 8080;
+  console.error(`Starting Google Admin MCP Server in httpStream mode on port ${listenPort}...`);
   server.start({
-    transportType: "sse",
-    sse: {
-      port: port,
-      endpoint: "/",
-      messageEndpoint: "/messages"
+    transportType: "httpStream",
+    httpStream: {
+      port: listenPort,
+      endpoint: "/mcp"
     }
   });
 } else {
@@ -1171,4 +1171,4 @@ if (port) {
       output: process.stdout
     }
   });
-} 
+}
