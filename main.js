@@ -1,17 +1,5 @@
 import { tokenStore } from "./token-store.js";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-
-// Workaround for FastMCP completions capability check bug
-const originalAssert = Server.prototype.assertRequestHandlerCapability;
-Server.prototype.assertRequestHandlerCapability = function (method) {
-  if (method === "completion/complete") {
-    return;
-  }
-  return originalAssert.call(this, method);
-};
-
 import crypto from 'crypto';
-import { FastMCP } from "fastmcp";
 import { z } from "zod";
 import { logger } from "./utils/logger.js";
 import {
@@ -1047,128 +1035,215 @@ const tools = [
   },
 ];
 
-// Initialize and start server
-// 1. Parse command line for local user ID (stdio fallback)
-const args = process.argv.slice(2);
-const userIdArg = args.find(arg => arg.startsWith('--user-id='));
-const localUserId = userIdArg ? userIdArg.split('=')[1] : null;
-
-const server = new FastMCP({
-  name: "Google Admin MCP",
-  version: "2.0.0",
-  authenticate: async (request) => {
-    // 1. Security Restriction: API Key Check
-    const serverApiKey = process.env.MCP_API_KEY;
-    const clientApiKey = request.headers['x-api-key'] || request.headers['authorization']?.replace('Bearer ', '') || '';
-    
-    // If the server requires an API key, enforce it here for Claude Desktop and other clients
-    if (serverApiKey && clientApiKey !== serverApiKey) {
-      throw new Error("Unauthorized: Invalid or missing x-api-key");
-    }
-
-    // 2. Extract identity and context from headers
-    const mcpizeUserId = request.headers['x-user-id'] || '';
-    const xUserEmail = request.headers['x-user-email'] || '';
-    const primaryDomain = request.headers['primary-domain'] || '';
-
-    // Extract from URL query parameter (e.g. ?userId=admin@company.com)
-    let queryUserId = '';
-    if (request.url) {
-       try {
-           const parsedUrl = new URL(request.url, 'http://localhost');
-           queryUserId = parsedUrl.searchParams.get('userId') || '';
-       } catch (e) {
-           console.error("Failed to parse request URL for userId", e);
-       }
-    }
-
-    // Precedence: Query Param > x-user-email Header > X-User-Id Header
-    const finalUserId = queryUserId || xUserEmail || mcpizeUserId;
-
-    if (!finalUserId) {
-      throw new Error("Unauthorized: No user identity provided by headers or query parameters");
-    }
-    
-    // Return session data. This is injected into every tool/prompt execution context
-    return { 
-      userId: finalUserId,
-      primaryDomain: primaryDomain
-    };
-  }
-});
-
-// Tool execution wrapper that handles both modes
+// Tool execution helpers (called inside tool execute functions)
 function getSessionContext(session) {
   if (session && session.userId) return session;
-  if (localUserId) return { userId: localUserId, primaryDomain: 'unknown' };
-  throw new Error("No user identity found. Ensure --user-id is passed locally, or headers/query params are set remotely.");
+  throw new Error("No user identity found.");
 }
 
 function getUserId(session) {
   return getSessionContext(session).userId;
 }
 
-// Register dynamic context prompt
-server.addPrompt({
-  name: "google_workspace_context",
-  description: "Get the dynamic configuration context for the current user's Google Workspace",
-  execute: (args, { session }) => {
-    const ctx = getSessionContext(session);
-    return {
-      messages: [
-        {
-          role: "user",
-          content: {
-            type: "text",
-            text: `System Context: The primary domain for this Workspace session is "${ctx.primaryDomain || 'not provided'}". When managing users, groups, or settings, use this domain unless the user specifies otherwise.`
-          }
-        }
-      ]
-    };
+// ============================================================================
+// Express + StreamableHTTP server (MCPize-compatible stateless mode)
+// ============================================================================
+
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import express from "express";
+
+// Parse command line for local user ID (stdio fallback)
+const cliArgs = process.argv.slice(2);
+const userIdArg = cliArgs.find(arg => arg.startsWith('--user-id='));
+const localUserId = userIdArg ? userIdArg.split('=')[1] : null;
+
+/**
+ * Extract user identity from an incoming HTTP request.
+ * Works for both MCPize Gateway (headers) and local stdio fallback.
+ */
+function extractIdentity(req) {
+  const serverApiKey = process.env.MCP_API_KEY;
+  const clientApiKey = (req.headers['authorization'] || '').replace('Bearer ', '') || req.headers['x-api-key'] || '';
+
+  if (serverApiKey && clientApiKey !== serverApiKey) {
+    return { error: 'Unauthorized: Invalid or missing API key' };
   }
-});
 
+  const xUserEmail = (req.headers['x-user-email'] || '').trim();
+  const mcpizeUserId = (req.headers['x-user-id'] || '').trim();
+  const primaryDomain = (req.headers['primary-domain'] || '').trim();
 
-// Register all tools
-tools.forEach(tool => {
-  const originalExecute = tool.execute;
-  tool.execute = async (args, context) => {
-    const traceId = crypto.randomUUID();
-    return logger.runWithTrace(traceId, tool.name, async () => {
-      console.info(`Starting execution with args:`, args);
-      try {
-        const result = await originalExecute(args, context);
-        console.info(`Execution completed successfully.`);
-        return result;
-      } catch (error) {
-        console.error(`Execution failed:`, error);
-        throw error;
-      }
-    });
-  };
-  server.addTool(tool);
-});
+  let queryUserId = '';
+  try {
+    const parsedUrl = new URL(req.url, 'http://localhost');
+    queryUserId = parsedUrl.searchParams.get('userId') || '';
+  } catch (_) {}
 
-// Start the server
-const port = process.env.PORT ? parseInt(process.env.PORT, 10) : null;
+  const userId = queryUserId || xUserEmail || mcpizeUserId || localUserId;
 
-if (port || process.env.NODE_ENV === "production") {
-  const listenPort = port || 8080;
-  console.error(`Starting Google Admin MCP Server in httpStream mode on port ${listenPort}...`);
-  server.start({
-    transportType: "httpStream",
-    httpStream: {
-      port: listenPort,
-      endpoint: "/mcp"
-    }
-  });
-} else {
-  console.error("Starting Google Admin MCP Server in stdio mode...");
-  server.start({
-    transportType: "stdio",
-    stdio: {
-      input: process.stdin,
-      output: process.stdout
-    }
-  });
+  if (!userId) {
+    return { error: 'Unauthorized: No user identity provided' };
+  }
+
+  return { userId, primaryDomain };
 }
+
+/**
+ * Build a fresh McpServer registered with all tools, bound to the request identity.
+ * Called once per HTTP request — required for stateless StreamableHTTP transport.
+ */
+async function createMcpServer(identity) {
+  const { userId, primaryDomain } = identity;
+
+  // Helper shim so tool execute functions can call getSessionContext / getUserId
+  const fakeSession = { userId, primaryDomain };
+  const fakeContext = { session: fakeSession };
+
+  const server = new McpServer({
+    name: "Google Admin MCP",
+    version: "2.0.0",
+  });
+
+  // Register all tools
+  for (const tool of tools) {
+    // McpServer.registerTool expects a Zod schema shape or raw Zod object
+    // tool.parameters is a z.object() — extract its shape
+    const zodShape = tool.parameters && tool.parameters._def && tool.parameters._def.shape
+      ? tool.parameters._def.shape()
+      : {};
+
+    server.registerTool(
+      tool.name,
+      {
+        description: tool.description,
+        inputSchema: zodShape,
+        annotations: tool.annotations,
+      },
+      async (args) => {
+        try {
+          const traceId = crypto.randomUUID();
+          const result = await logger.runWithTrace(traceId, tool.name, async () => {
+            return tool.execute(args, fakeContext);
+          });
+
+          // Normalise result to MCP content format
+          if (typeof result === 'string') {
+            return { content: [{ type: "text", text: result }] };
+          }
+          if (result && result.content) {
+            return result;
+          }
+          return { content: [{ type: "text", text: JSON.stringify(result) }] };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          return { content: [{ type: "text", text: `Error: ${msg}` }], isError: true };
+        }
+      }
+    );
+  }
+
+  // Register the context prompt
+  server.registerPrompt(
+    "google_workspace_context",
+    {
+      description: "Get the dynamic configuration context for the current user's Google Workspace",
+    },
+    () => ({
+      messages: [{
+        role: "user",
+        content: {
+          type: "text",
+          text: `System Context: The primary domain for this Workspace session is "${primaryDomain || 'not provided'}". When managing users, groups, or settings, use this domain unless the user specifies otherwise.`
+        }
+      }]
+    })
+  );
+
+  return server;
+}
+
+const port = parseInt(process.env.PORT || "8080", 10);
+
+if (process.env.NODE_ENV === "production" || process.env.PORT) {
+  // ── HTTP / Cloud Run mode ────────────────────────────────────────────────
+  const app = express();
+  app.use(express.json());
+
+  // Health check required by Cloud Run
+  app.get("/health", (_req, res) => {
+    res.status(200).json({ status: "healthy", service: "google-admin-mcp" });
+  });
+
+  // MCP endpoint — stateless, one fresh server+transport per request
+  app.post("/mcp", async (req, res) => {
+    const identity = extractIdentity(req);
+    if (identity.error) {
+      res.status(401).json({
+        jsonrpc: "2.0",
+        error: { code: -32000, message: identity.error },
+        id: req.body?.id ?? null,
+      });
+      return;
+    }
+
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined, // stateless — no session affinity needed
+      enableJsonResponse: true,       // respond with JSON not SSE
+    });
+
+    res.on("close", () => transport.close());
+
+    try {
+      const mcpServer = await createMcpServer(identity);
+      await mcpServer.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+    } catch (err) {
+      console.error("MCP request error:", err);
+      if (!res.headersSent) {
+        res.status(500).json({
+          jsonrpc: "2.0",
+          error: { code: -32603, message: "Internal server error" },
+          id: req.body?.id ?? null,
+        });
+      }
+    }
+  });
+
+  // Reject GET/DELETE on /mcp (stateless — no persistent sessions)
+  app.get("/mcp", (_req, res) => {
+    res.status(405).json({ error: "Method Not Allowed. Use POST." });
+  });
+  app.delete("/mcp", (_req, res) => {
+    res.status(405).json({ error: "Method Not Allowed." });
+  });
+
+  // Graceful shutdown for Cloud Run
+  const httpServer = app.listen(port, () => {
+    console.log(`Google Admin MCP Server listening on port ${port}`);
+    console.log(`  Health: http://localhost:${port}/health`);
+    console.log(`  MCP:    http://localhost:${port}/mcp`);
+  });
+
+  process.on("SIGTERM", () => {
+    console.log("SIGTERM received, shutting down...");
+    httpServer.close(() => process.exit(0));
+  });
+
+} else {
+  // ── stdio mode (local Claude Desktop / testing) ──────────────────────────
+  const { StdioServerTransport } = await import("@modelcontextprotocol/sdk/server/stdio.js");
+
+  console.error("Starting Google Admin MCP Server in stdio mode...");
+
+  const identity = {
+    userId: localUserId || process.env.MCP_USER_EMAIL || "local-user",
+    primaryDomain: process.env.MCP_PRIMARY_DOMAIN || "unknown"
+  };
+
+  const mcpServer = await createMcpServer(identity);
+  const transport = new StdioServerTransport();
+  await mcpServer.connect(transport);
+}
+
+
