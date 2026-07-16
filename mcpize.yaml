@@ -3,7 +3,7 @@ name: google-admin-mcp
 description: >-
   Multi-Tenant SaaS MCP server for Google Admin Directory, enabling management of users, devices, security, and
   workspace settings.
-runtime: node
+runtime: container
 entry: main.js
 
 build:
