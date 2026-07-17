@@ -1,31 +1,22 @@
-# Use Node.js LTS version
 FROM node:20-alpine
 
-# Create app directory and set permissions
-RUN mkdir -p /app && \
-    addgroup -S appgroup && \
-    adduser -S appuser -G appgroup && \
-    chown -R appuser:appgroup /app
-
-# Set working directory
 WORKDIR /app
 
-# Copy package files
-COPY --chown=appuser:appgroup package*.json ./
-COPY --chown=appuser:appgroup scripts/ ./scripts/
+# Copy package files and install production deps
+COPY package*.json ./
+RUN npm install --production --ignore-scripts
 
-# Install dependencies as non-root user
-USER appuser
-RUN npm install --production
+# Copy application source
+COPY . .
 
-# Copy application code
-COPY --chown=appuser:appgroup . .
-
-# Set environment variables
+# Cloud Run requires port 8080
+ENV PORT=8080
 ENV NODE_ENV=production
+EXPOSE 8080
 
-# Ensure the user is set to appuser
-USER appuser
+# Health check for Cloud Run
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
 
-# Set the entrypoint to run the application via npm to support PORT passing
-CMD ["npm", "start"]
+# Run the server
+CMD ["node", "main.js"]

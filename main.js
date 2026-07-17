@@ -1060,33 +1060,41 @@ const localUserId = userIdArg ? userIdArg.split('=')[1] : null;
 
 /**
  * Extract user identity from an incoming HTTP request.
- * Works for both MCPize Gateway (headers) and local stdio fallback.
+ * MCPize Gateway injects: x-user-email, x-user-id, primary-domain
+ * MCPize Playground sends the logged-in user's email via x-mcpize-user-email or x-user-email
  */
 function extractIdentity(req) {
+  // Optional API key guard (only enforced if MCP_API_KEY env var is set)
   const serverApiKey = process.env.MCP_API_KEY;
-  const clientApiKey = (req.headers['authorization'] || '').replace('Bearer ', '') || req.headers['x-api-key'] || '';
-
-  if (serverApiKey && clientApiKey !== serverApiKey) {
-    return { error: 'Unauthorized: Invalid or missing API key' };
+  if (serverApiKey) {
+    const clientApiKey = (req.headers['authorization'] || '').replace('Bearer ', '').trim()
+      || (req.headers['x-api-key'] || '').trim();
+    if (clientApiKey !== serverApiKey) {
+      return { error: 'Unauthorized: Invalid or missing API key' };
+    }
   }
 
-  const xUserEmail = (req.headers['x-user-email'] || '').trim();
-  const mcpizeUserId = (req.headers['x-user-id'] || '').trim();
-  const primaryDomain = (req.headers['primary-domain'] || '').trim();
+  // MCPize injects these headers for multi-tenant routing
+  const xUserEmail    = (req.headers['x-user-email']         || '').trim();
+  const mcpizeEmail   = (req.headers['x-mcpize-user-email']  || '').trim();
+  const mcpizeUserId  = (req.headers['x-user-id']            || '').trim();
+  const mcpizeSubject = (req.headers['x-mcpize-subject']     || '').trim();
+  const primaryDomain = (req.headers['primary-domain']       || '').trim();
 
+  // Try to pick a userId from any available header
   let queryUserId = '';
   try {
     const parsedUrl = new URL(req.url, 'http://localhost');
     queryUserId = parsedUrl.searchParams.get('userId') || '';
   } catch (_) {}
 
-  const userId = queryUserId || xUserEmail || mcpizeUserId || localUserId;
+  const userId = queryUserId || xUserEmail || mcpizeEmail || mcpizeSubject || mcpizeUserId || localUserId;
 
-  if (!userId) {
-    return { error: 'Unauthorized: No user identity provided' };
-  }
-
-  return { userId, primaryDomain };
+  // If no identity at all, use a anonymous placeholder so playground works
+  return {
+    userId: userId || 'anonymous',
+    primaryDomain: primaryDomain || (userId && userId.includes('@') ? userId.split('@')[1] : ''),
+  };
 }
 
 /**
@@ -1172,12 +1180,30 @@ if (process.env.NODE_ENV === "production" || process.env.PORT) {
 
   // Health check required by Cloud Run
   app.get("/health", (_req, res) => {
-    res.status(200).json({ status: "healthy", service: "google-admin-mcp" });
+    res.status(200).json({ status: "healthy", service: "google-admin-mcp", version: "2.0.0" });
+  });
+
+  // Debug endpoint — shows what headers MCPize Gateway is sending
+  app.get("/debug", (req, res) => {
+    res.status(200).json({
+      headers: req.headers,
+      identity: extractIdentity(req),
+      env: {
+        NODE_ENV: process.env.NODE_ENV,
+        PORT: process.env.PORT,
+        HAS_API_KEY: !!process.env.MCP_API_KEY,
+      }
+    });
   });
 
   // MCP endpoint — stateless, one fresh server+transport per request
   app.post("/mcp", async (req, res) => {
     const identity = extractIdentity(req);
+
+    // Log every request with identity info for debugging
+    console.log(`[MCP] ${new Date().toISOString()} userId=${identity.userId} domain=${identity.primaryDomain} method=${req.body?.method || 'unknown'}`);
+
+
     if (identity.error) {
       res.status(401).json({
         jsonrpc: "2.0",
