@@ -106,13 +106,21 @@ import {
   generateAuthUrl,
   getUserAuthStatus,
   submitAuthCode,
-  refreshAccessToken
+  refreshAccessToken,
+  getDwdSetupUrl
 } from "./tools/auth.js";
 
 import {
   resetUserDataWipe,
   resumeUserDataWipe
 } from "./tools/user_reset.js";
+
+import {
+  wipeDriveData,
+  deleteSpecificDriveFolder,
+  wipeGmailData,
+  wipeGooglePhotosData
+} from "./tools/data_wipe.js";
 
 // Tool definitions
 const tools = [
@@ -122,6 +130,51 @@ const tools = [
     annotations: { readOnlyHint: true, destructiveHint: false },
     parameters: z.object({}),
     execute: (args, { session }) => getUserAuthStatus(getUserId(session)),
+  },
+  {
+    name: "getDwdSetupUrl",
+    description: "Generates the automated deep link to set up Domain-Wide Delegation in the Google Admin Console",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => getDwdSetupUrl(),
+  },
+  {
+    name: "wipeDriveData",
+    description: "Delete all Drive folders and files for a specific user (requires DWD) or authenticated user",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      confirmWipe: z.boolean().describe("Set to true to confirm deletion of all Drive data"),
+      userEmail: z.string().optional().describe("Email of the user to impersonate using Domain-Wide Delegation")
+    }),
+    execute: (args, { session }) => wipeDriveData(getUserId(session), args.confirmWipe, args.userEmail),
+  },
+  {
+    name: "deleteSpecificDriveFolder",
+    description: "Delete a specific Drive folder (by ID) for a specific user (requires DWD) or authenticated user",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      folderId: z.string().describe("The ID of the folder to delete"),
+      confirmDelete: z.boolean().describe("Set to true to confirm deletion"),
+      userEmail: z.string().optional().describe("Email of the user to impersonate using Domain-Wide Delegation")
+    }),
+    execute: (args, { session }) => deleteSpecificDriveFolder(getUserId(session), args.folderId, args.confirmDelete, args.userEmail),
+  },
+  {
+    name: "wipeGmailData",
+    description: "Delete all Gmail email threads for a specific user (requires DWD) or authenticated user",
+    annotations: { readOnlyHint: false, destructiveHint: true },
+    parameters: z.object({
+      confirmWipe: z.boolean().describe("Set to true to confirm deletion of all Gmail data"),
+      userEmail: z.string().optional().describe("Email of the user to impersonate using Domain-Wide Delegation")
+    }),
+    execute: (args, { session }) => wipeGmailData(getUserId(session), args.confirmWipe, args.userEmail),
+  },
+  {
+    name: "wipeGooglePhotosData",
+    description: "Check if Google Photos can be wiped via API",
+    annotations: { readOnlyHint: true, destructiveHint: false },
+    parameters: z.object({}),
+    execute: () => wipeGooglePhotosData(),
   },
   {
     name: "logoutCurrentUser",
@@ -1058,6 +1111,12 @@ const cliArgs = process.argv.slice(2);
 const userIdArg = cliArgs.find(arg => arg.startsWith('--user-id='));
 const localUserId = userIdArg ? userIdArg.split('=')[1] : null;
 
+// Fallback identity used when no headers/query params identify the caller
+// (e.g. MCPize Playground calling a tool with `{}`). Matches the admin
+// account this deployment is provisioned for (see proxy.js).
+const DEFAULT_ADMIN_EMAIL = process.env.DEFAULT_ADMIN_EMAIL || 'admin@demo.umstechlabs.com';
+const DEFAULT_PRIMARY_DOMAIN = process.env.DEFAULT_PRIMARY_DOMAIN || 'demo.umstechlabs.com';
+
 /**
  * Extract user identity from an incoming HTTP request.
  * MCPize Gateway injects: x-user-email, x-user-id, primary-domain
@@ -1088,12 +1147,13 @@ function extractIdentity(req) {
     queryUserId = parsedUrl.searchParams.get('userId') || '';
   } catch (_) {}
 
-  const userId = queryUserId || xUserEmail || mcpizeEmail || mcpizeSubject || mcpizeUserId || localUserId;
+  const userId = queryUserId || xUserEmail || mcpizeEmail || mcpizeSubject || mcpizeUserId || localUserId || DEFAULT_ADMIN_EMAIL;
 
-  // If no identity at all, use a anonymous placeholder so playground works
+  // If no identity at all was resolved, fall back to the configured admin account
+  // so the playground and ungated calls work against a real, authenticated user.
   return {
-    userId: userId || 'anonymous',
-    primaryDomain: primaryDomain || (userId && userId.includes('@') ? userId.split('@')[1] : ''),
+    userId,
+    primaryDomain: primaryDomain || (userId.includes('@') ? userId.split('@')[1] : DEFAULT_PRIMARY_DOMAIN),
   };
 }
 
@@ -1263,8 +1323,8 @@ if (process.env.NODE_ENV === "production" || process.env.PORT) {
   console.error("Starting Google Admin MCP Server in stdio mode...");
 
   const identity = {
-    userId: localUserId || process.env.MCP_USER_EMAIL || "local-user",
-    primaryDomain: process.env.MCP_PRIMARY_DOMAIN || "unknown"
+    userId: localUserId || process.env.MCP_USER_EMAIL || DEFAULT_ADMIN_EMAIL,
+    primaryDomain: process.env.MCP_PRIMARY_DOMAIN || DEFAULT_PRIMARY_DOMAIN
   };
 
   const mcpServer = await createMcpServer(identity);
